@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Absen Wajah AI</title>
+<meta name="claude:search" content="Aplikasi absensi dengan pengenalan wajah lewat kamera. Pengguna mendaftarkan wajah, lalu absen masuk atau pulang secara manual atau otomatis, melihat riwayat, dan mengunduh CSV.">
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
+<style>
+:root{color-scheme:light;--bg:#eef2f1;--card:#fff;--ink:#14282b;--mut:#5b6f72;--line:#cfdad8;--acc:#0b6e69;--on:#fff}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1d20;--card:#172a2e;--ink:#e6f0ee;--mut:#9ab0b1;--line:#2c4447;--acc:#4cc3b6;--on:#06211f}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0f1d20;--card:#172a2e;--ink:#e6f0ee;--mut:#9ab0b1;--line:#2c4447;--acc:#4cc3b6;--on:#06211f}
+:root{padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+[hidden]{display:none!important}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px;display:grid;gap:14px}
+h1,h2{margin:0;font-size:1.4rem}h2{font-size:1.05rem}
+.cam{position:relative;aspect-ratio:3/4;background:#000;border-radius:16px;overflow:hidden}
+video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+select{font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+#status{margin:0;font-weight:600;min-height:3em}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button,input{font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{flex:1;cursor:pointer;font-weight:600}
+button.p{background:var(--acc);color:var(--on);border:0}
+button:disabled{opacity:.45}
+input{width:100%}
+section{background:var(--card);border-radius:12px;padding:14px;display:grid;gap:10px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+td,th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
+small{color:var(--mut)}
+</style>
+</head>
+<body>
+<main>
+  <h1>Absen Wajah</h1>
+  <div class="cam"><video id="v" autoplay muted playsinline></video><canvas id="c"></canvas></div>
+  <p id="status" role="status">Memuat model wajah…</p>
+  <button class="p" id="open" disabled>Buka kamera</button>
+  <div class="row">
+    <select id="mode" aria-label="Jenis absen otomatis"><option>Masuk</option><option>Pulang</option></select>
+    <button class="p act" id="ai" disabled aria-pressed="false">Nyalakan AI kamera</button>
+  </div>
+  <div class="row">
+    <button class="p act" id="in" disabled>Absen masuk</button>
+    <button class="p act" id="out" disabled>Absen pulang</button>
+  </div>
+  <section>
+    <h2>Daftarkan wajah</h2>
+    <input id="name" placeholder="Nama lengkap" autocomplete="off">
+    <button class="act" id="reg" disabled>Ambil 3 sampel wajah</button>
+    <div id="people"></div>
+    <small>Daftarkan hanya orang yang sudah setuju. Data wajah disimpan di perangkat ini saja.</small>
+  </section>
+  <section>
+    <h2>Riwayat absen</h2>
+    <div class="scroll"><table><thead><tr><th>Nama</th><th>Jenis</th><th>Waktu</th></tr></thead><tbody id="log"></tbody></table></div>
+    <div class="row"><button id="csv">Unduh CSV</button></div>
+  </section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const load=k=>{try{return JSON.parse(localStorage.getItem(k))||[]}catch{return[]}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{say('Gagal menyimpan: penyimpanan browser tidak tersedia.')}};
+let people=load('people'),logs=load('logs');
+const say=t=>$('status').textContent=t;
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const busy=b=>document.querySelectorAll('.act').forEach(e=>e.disabled=b);
+
+function render(){
+  $('people').replaceChildren(...people.map((p,i)=>{
+    const b=document.createElement('button');
+    b.textContent='Hapus '+p.name;
+    b.onclick=()=>{if(b.dataset.ok){people.splice(i,1);save('people',people);render()}else{b.dataset.ok=1;b.textContent='Ketuk lagi untuk menghapus '+p.name}};
+    b.style.cssText='width:100%;margin-top:6px';
+    return b;
+  }));
+  $('log').replaceChildren(...[...logs].reverse().slice(0,50).map(l=>{
+    const tr=document.createElement('tr');
+    [l.name,l.type,new Date(l.time).toLocaleString('id-ID')].forEach(x=>tr.insertCell().textContent=x);
+    return tr;
+  }));
+}
+
+async function scan(){
+  const found=await faceapi.detectAllFaces($('v'),new faceapi.TinyFaceDetectorOptions({inputSize:416})).withFaceLandmarks().withFaceDescriptors();
+  if(found.length!==1)throw new Error(found.length?'Terlihat lebih dari satu wajah.':'Wajah tidak terlihat. Hadapkan wajah ke kamera.');
+  return found[0].descriptor;
+}
+
+async function run(fn){
+  busy(true);
+  try{await fn()}catch(e){say(e.message)}
+  busy(false);
+}
+
+$('reg').onclick=()=>run(async()=>{
+  const name=$('name').value.trim();
+  if(!name)throw new Error('Isi nama dulu.');
+  if(people.some(p=>p.name.toLowerCase()===name.toLowerCase()))throw new Error('Nama ini sudah terdaftar.');
+  const samples=[];
+  for(const pose of ['lurus ke depan','sedikit ke kiri','sedikit ke kanan']){
+    say('Hadapkan wajah '+pose+'…');
+    await wait(1800);
+    samples.push(Array.from(await scan()));
+  }
+  people.push({name,samples});save('people',people);$('name').value='';render();
+  say(name+' berhasil didaftarkan.');
+});
+
+async function attend(type){
+  if(!people.length)throw new Error('Belum ada wajah terdaftar.');
+  say('Memindai… tahan sebentar.');
+  const d=await scan();
+  let best={name:null,dist:1};
+  for(const p of people)for(const s of p.samples){
+    const dist=faceapi.euclideanDistance(d,s);
+    if(dist<best.dist)best={name:p.name,dist};
+  }
+  if(best.dist>0.5)throw new Error('Wajah tidak dikenali.');
+  const today=new Date().toDateString();
+  if(logs.some(l=>l.name===best.name&&l.type===type&&new Date(l.time).toDateString()===today))
+    throw new Error(best.name+' sudah absen '+type.toLowerCase()+' hari ini.');
+  logs.push({name:best.name,type,time:Date.now()});save('logs',logs);render();
+  say('Absen '+type.toLowerCase()+' berhasil: '+best.name);
+}
+$('in').onclick=()=>run(()=>attend('Masuk'));
+$('out').onclick=()=>run(()=>attend('Pulang'));
+
+let aiOn=false,working=false,seen={};
+function match(d){
+  let best={name:null,dist:1};
+  for(const p of people)for(const x of p.samples){
+    const dist=faceapi.euclideanDistance(d,x);
+    if(dist<best.dist)best={name:p.name,dist};
+  }
+  return best.dist<=0.5?best.name:null;
+}
+const clearBoxes=()=>$('c').getContext('2d').clearRect(0,0,$('c').width,$('c').height);
+function draw(found){
+  const v=$('v'),c=$('c'),g=c.getContext('2d');
+  c.width=c.clientWidth;c.height=c.clientHeight;
+  const k=Math.max(c.width/v.videoWidth,c.height/v.videoHeight),ox=(c.width-v.videoWidth*k)/2,oy=(c.height-v.videoHeight*k)/2;
+  for(const f of found){
+    const b=f.detection.box,name=match(f.descriptor),x=c.width-ox-(b.x+b.width)*k,y=oy+b.y*k;
+    g.strokeStyle=g.fillStyle=name?'#3ee6a0':'#ffb020';g.lineWidth=3;
+    g.strokeRect(x,y,b.width*k,b.height*k);
+    g.font='bold 16px system-ui';g.fillText(name||'Tidak dikenal',x,Math.max(y-6,18));
+  }
+}
+async function loop(){
+  if(working)return;
+  working=true;
+  try{
+    while(aiOn){
+      const found=await faceapi.detectAllFaces($('v'),new faceapi.TinyFaceDetectorOptions({inputSize:320})).withFaceLandmarks().withFaceDescriptors();
+      if(!aiOn)break;
+      draw(found);
+      const type=$('mode').value,now={},today=new Date().toDateString();
+      for(const f of found){
+        const name=match(f.descriptor);
+        if(!name)continue;
+        now[name]=(seen[name]||0)+1;
+        if(now[name]!==3)continue;
+        if(logs.some(l=>l.name===name&&l.type===type&&new Date(l.time).toDateString()===today)){say(name+' sudah absen '+type.toLowerCase()+' hari ini.');continue}
+        logs.push({name,type,time:Date.now()});save('logs',logs);render();
+        say('Absen '+type.toLowerCase()+' berhasil: '+name);
+        navigator.vibrate?.(150);
+      }
+      seen=now;
+      await wait(250);
+    }
+  }catch{setAI(false);say('AI kamera berhenti. Nyalakan lagi.')}
+  working=false;clearBoxes();
+}
+function setAI(on){
+  aiOn=on;seen={};
+  $('ai').textContent=on?'Matikan AI kamera':'Nyalakan AI kamera';
+  $('ai').setAttribute('aria-pressed',on);
+  $('in').hidden=$('out').hidden=$('reg').hidden=on;
+  if(on){say('AI aktif. Lihat ke kamera.');loop()}else{clearBoxes();say('AI kamera mati.')}
+}
+$('ai').onclick=()=>{
+  if(!aiOn&&!people.length)return say('Daftarkan wajah dulu.');
+  setAI(!aiOn);
+};
+
+$('csv').onclick=()=>{
+  const q=x=>'"'+String(x).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';
+  const rows=[['Nama','Jenis','Waktu'],...logs.map(l=>[l.name,l.type,new Date(l.time).toLocaleString('id-ID')])];
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));
+  a.download='absensi.csv';a.click();
+};
+
+(async()=>{
+  render();say('Memuat model wajah…');
+  try{
+    const url='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/';
+    await Promise.all(['tinyFaceDetector','faceLandmark68Net','faceRecognitionNet'].map(n=>faceapi.nets[n].loadFromUri(url)));
+    $('open').disabled=false;say('Siap. Tekan Buka kamera.');
+  }catch{say('Model gagal dimuat. Periksa internet lalu muat ulang.')}
+})();
+</script>
+</body>
+</html>

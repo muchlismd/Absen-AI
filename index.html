@@ -36,12 +36,12 @@ small{color:var(--mut)}
 </head>
 <body>
 <main>
-  <h1>Absen Wajah</h1>
+  <h1>Absen Wajah <small>v4</small></h1>
   <div class="cam"><video id="v" autoplay muted playsinline></video><canvas id="c"></canvas></div>
   <p id="status" role="status">Memuat model wajah…</p>
   <button class="p" id="open" disabled>Buka kamera</button>
   <div class="row">
-    <select id="mode" aria-label="Jenis absen otomatis"><option>Masuk</option><option>Pulang</option></select>
+    <select id="mode" aria-label="Jenis absen otomatis"><option>Otomatis</option><option>Masuk</option><option>Pulang</option></select>
     <button class="p act" id="ai" disabled aria-pressed="false">Nyalakan AI kamera</button>
   </div>
   <div class="row">
@@ -53,6 +53,8 @@ small{color:var(--mut)}
     <input id="name" placeholder="Nama lengkap" autocomplete="off">
     <button class="act" id="reg" disabled>Ambil 3 sampel wajah</button>
     <div id="people"></div>
+    <div class="row"><button id="exp">Unduh model wajah</button></div>
+    <label>Muat model wajah <input type="file" id="imp" accept=".json"></label>
     <small>Daftarkan hanya orang yang sudah setuju. Data wajah disimpan di perangkat ini saja.</small>
   </section>
   <section>
@@ -68,6 +70,11 @@ const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{say('Gaga
 let people=load('people'),logs=load('logs');
 const say=t=>$('status').textContent=t;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function speak(t){
+  if(!window.speechSynthesis)return;
+  const u=new SpeechSynthesisUtterance(t);u.lang='id-ID';speechSynthesis.speak(u);
+}
+addEventListener('click',()=>speak(' '),{once:true});
 const busy=b=>document.querySelectorAll('.act').forEach(e=>e.disabled=b);
 
 function render(){
@@ -126,18 +133,17 @@ async function attend(type){
     throw new Error(best.name+' sudah absen '+type.toLowerCase()+' hari ini.');
   logs.push({name:best.name,type,time:Date.now()});save('logs',logs);render();
   say('Absen '+type.toLowerCase()+' berhasil: '+best.name);
+  speak(best.name+', absen '+type.toLowerCase()+' berhasil');
 }
 $('in').onclick=()=>run(()=>attend('Masuk'));
 $('out').onclick=()=>run(()=>attend('Pulang'));
 
 let aiOn=false,working=false,seen={};
 function match(d){
-  let best={name:null,dist:1};
-  for(const p of people)for(const x of p.samples){
-    const dist=faceapi.euclideanDistance(d,x);
-    if(dist<best.dist)best={name:p.name,dist};
-  }
-  return best.dist<=0.5?best.name:null;
+  if(!people.length)return null;
+  const model=new faceapi.FaceMatcher(people.map(p=>new faceapi.LabeledFaceDescriptors(p.name,p.samples.map(x=>new Float32Array(x)))),0.5);
+  const r=model.findBestMatch(d);
+  return r.label==='unknown'?null:r.label;
 }
 const clearBoxes=()=>$('c').getContext('2d').clearRect(0,0,$('c').width,$('c').height);
 function draw(found){
@@ -159,15 +165,22 @@ async function loop(){
       const found=await faceapi.detectAllFaces($('v'),new faceapi.TinyFaceDetectorOptions({inputSize:320})).withFaceLandmarks().withFaceDescriptors();
       if(!aiOn)break;
       draw(found);
-      const type=$('mode').value,now={},today=new Date().toDateString();
+      const now={},today=new Date().toDateString();
       for(const f of found){
         const name=match(f.descriptor);
         if(!name)continue;
         now[name]=(seen[name]||0)+1;
         if(now[name]!==3)continue;
-        if(logs.some(l=>l.name===name&&l.type===type&&new Date(l.time).toDateString()===today)){say(name+' sudah absen '+type.toLowerCase()+' hari ini.');continue}
+        let type=$('mode').value;
+        if(type==='Otomatis'){
+          const masuk=logs.find(l=>l.name===name&&l.type==='Masuk'&&new Date(l.time).toDateString()===today);
+          if(masuk&&Date.now()-masuk.time<3600000){say(name+' sudah absen masuk.');speak(name+', sudah absen masuk');continue}
+          type=masuk?'Pulang':'Masuk';
+        }
+        if(logs.some(l=>l.name===name&&l.type===type&&new Date(l.time).toDateString()===today)){say(name+' sudah absen '+type.toLowerCase()+' hari ini.');speak(name+', sudah absen '+type.toLowerCase());continue}
         logs.push({name,type,time:Date.now()});save('logs',logs);render();
         say('Absen '+type.toLowerCase()+' berhasil: '+name);
+        speak(name+', absen '+type.toLowerCase()+' berhasil');
         navigator.vibrate?.(150);
       }
       seen=now;
@@ -202,7 +215,24 @@ $('open').onclick=async()=>{
     $('v').srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
     await $('v').play();
   }catch(e){return say('Kamera gagal dibuka ('+e.name+'). Izinkan kamera di pengaturan browser dan tutup aplikasi lain yang memakai kamera.')}
-  $('open').hidden=true;busy(false);say('Siap. Daftarkan wajah atau langsung absen.');
+  $('open').hidden=true;busy(false);
+  if(people.length)setAI(true);else say('Siap. Daftarkan wajah dulu.');
+};
+
+$('exp').onclick=()=>{
+  if(!people.length)return say('Belum ada wajah terdaftar.');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(people)],{type:'application/json'}));
+  a.download='model-wajah.json';a.click();
+};
+$('imp').onchange=async e=>{
+  try{
+    const data=JSON.parse(await e.target.files[0].text());
+    if(!data.every(p=>typeof p.name==='string'&&p.samples.length&&p.samples.every(x=>x.length===128)))throw 0;
+    people=[...people.filter(p=>!data.some(q=>q.name===p.name)),...data];
+    save('people',people);render();say(data.length+' wajah dimuat.');
+  }catch{say('File model tidak valid.')}
+  e.target.value='';
 };
 
 (async()=>{
@@ -211,6 +241,8 @@ $('open').onclick=async()=>{
     const url='https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/';
     await Promise.all(['tinyFaceDetector','faceLandmark68Net','faceRecognitionNet'].map(n=>faceapi.nets[n].loadFromUri(url)));
     $('open').disabled=false;say('Siap. Tekan Buka kamera.');
+    const izin=await navigator.permissions?.query({name:'camera'}).catch(()=>null);
+    if(izin?.state==='granted')$('open').click();
   }catch{say('Model gagal dimuat. Periksa internet lalu muat ulang.')}
 })();
 </script>

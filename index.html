@@ -196,6 +196,15 @@ $('csv').onclick=()=>{
   a.download='absensi.csv';a.click();
 };
 
+$('open').onclick=async()=>{
+  say('Membuka kamera…');
+  try{
+    $('v').srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
+    await $('v').play();
+  }catch(e){return say('Kamera gagal dibuka ('+e.name+'). Izinkan kamera di pengaturan browser dan tutup aplikasi lain yang memakai kamera.')}
+  $('open').hidden=true;busy(false);say('Siap. Daftarkan wajah atau langsung absen.');
+};
+
 (async()=>{
   render();say('Memuat model wajah…');
   try{

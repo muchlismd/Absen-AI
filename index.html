@@ -29,6 +29,8 @@ button:disabled{opacity:.45}
 input{width:100%}
 section{background:var(--card);border-radius:12px;padding:14px;display:grid;gap:10px}
 .scroll{overflow-x:auto}
+.tabs button[aria-pressed=true]{background:var(--acc);color:var(--on)}
+.data{display:block}
 table{width:100%;border-collapse:collapse;font-size:.9rem}
 td,th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
 small{color:var(--mut)}
@@ -36,30 +38,34 @@ small{color:var(--mut)}
 </head>
 <body>
 <main>
-  <h1>Absen Wajah <small>v4</small></h1>
+  <h1>Absen Wajah <small>v5</small></h1>
+  <nav class="row tabs"><button data-t="absen" aria-pressed="true">Absen</button><button data-t="daftar" aria-pressed="false">Daftar</button><button data-t="riwayat" aria-pressed="false">Riwayat</button></nav>
   <div class="cam"><video id="v" autoplay muted playsinline></video><canvas id="c"></canvas></div>
   <p id="status" role="status">Memuat model wajah…</p>
   <button class="p" id="open" disabled>Buka kamera</button>
-  <div class="row">
+  <div class="row" data-p="absen">
     <select id="mode" aria-label="Jenis absen otomatis"><option>Otomatis</option><option>Masuk</option><option>Pulang</option></select>
     <button class="p act" id="ai" disabled aria-pressed="false">Nyalakan AI kamera</button>
   </div>
-  <div class="row">
+  <div class="row" data-p="absen">
     <button class="p act" id="in" disabled>Absen masuk</button>
     <button class="p act" id="out" disabled>Absen pulang</button>
   </div>
-  <section>
+  <section data-p="daftar" hidden>
     <h2>Daftarkan wajah</h2>
+    <select id="cat" aria-label="Kategori"><option>Murid</option><option>Guru</option><option>Pekerja lain</option></select>
     <input id="name" placeholder="Nama lengkap" autocomplete="off">
+    <input id="cls" placeholder="Kelas" autocomplete="off">
+    <input id="nid" placeholder="Nomor induk" autocomplete="off">
     <button class="act" id="reg" disabled>Ambil 3 sampel wajah</button>
     <div id="people"></div>
     <div class="row"><button id="exp">Unduh model wajah</button></div>
     <label>Muat model wajah <input type="file" id="imp" accept=".json"></label>
     <small>Daftarkan hanya orang yang sudah setuju. Data wajah disimpan di perangkat ini saja.</small>
   </section>
-  <section>
+  <section data-p="riwayat" hidden>
     <h2>Riwayat absen</h2>
-    <div class="scroll"><table><thead><tr><th>Nama</th><th>Jenis</th><th>Waktu</th></tr></thead><tbody id="log"></tbody></table></div>
+    <div class="scroll"><table><thead><tr><th>Nama</th><th>Kategori</th><th>Kelas</th><th>No. induk</th><th>Jenis</th><th>Waktu</th></tr></thead><tbody id="log"></tbody></table></div>
     <div class="row"><button id="csv">Unduh CSV</button></div>
   </section>
 </main>
@@ -75,19 +81,24 @@ function speak(t){
   const u=new SpeechSynthesisUtterance(t);u.lang='id-ID';speechSynthesis.speak(u);
 }
 addEventListener('click',()=>speak(' '),{once:true});
+const key=p=>p.id||p.name;
+const sameDay=(l,k,type)=>(l.key||l.name)===k&&l.type===type&&new Date(l.time).toDateString()===new Date().toDateString();
+const row=l=>[l.name,l.cat||'',l.cls||'',l.id||'',l.type,new Date(l.time).toLocaleString('id-ID')];
+const record=(p,type)=>{logs.push({key:key(p),name:p.name,cat:p.cat,cls:p.cls,id:p.id,type,time:Date.now()});save('logs',logs);render()};
 const busy=b=>document.querySelectorAll('.act').forEach(e=>e.disabled=b);
 
 function render(){
   $('people').replaceChildren(...people.map((p,i)=>{
     const b=document.createElement('button');
-    b.textContent='Hapus '+p.name;
-    b.onclick=()=>{if(b.dataset.ok){people.splice(i,1);save('people',people);render()}else{b.dataset.ok=1;b.textContent='Ketuk lagi untuk menghapus '+p.name}};
+    const label=[p.name,p.cat,p.cls,p.id].filter(Boolean).join(', ');
+    b.textContent='Hapus '+label;
+    b.onclick=()=>{if(b.dataset.ok){people.splice(i,1);save('people',people);render()}else{b.dataset.ok=1;b.textContent='Ketuk lagi untuk menghapus '+label}};
     b.style.cssText='width:100%;margin-top:6px';
     return b;
   }));
   $('log').replaceChildren(...[...logs].reverse().slice(0,50).map(l=>{
     const tr=document.createElement('tr');
-    [l.name,l.type,new Date(l.time).toLocaleString('id-ID')].forEach(x=>tr.insertCell().textContent=x);
+    row(l).forEach(x=>tr.insertCell().textContent=x);
     return tr;
   }));
 }
@@ -106,15 +117,17 @@ async function run(fn){
 
 $('reg').onclick=()=>run(async()=>{
   const name=$('name').value.trim();
-  if(!name)throw new Error('Isi nama dulu.');
-  if(people.some(p=>p.name.toLowerCase()===name.toLowerCase()))throw new Error('Nama ini sudah terdaftar.');
+  const cat=$('cat').value,cls=cat==='Murid'?$('cls').value.trim():'',id=$('nid').value.trim();
+  if(!name||!id||(cat==='Murid'&&!cls))throw new Error('Lengkapi nama, nomor induk, dan kelas (untuk murid).');
+  if(!$('v').srcObject)throw new Error('Buka kamera dulu.');
+  if(people.some(p=>key(p)===id))throw new Error('Nomor induk ini sudah terdaftar.');
   const samples=[];
   for(const pose of ['lurus ke depan','sedikit ke kiri','sedikit ke kanan']){
     say('Hadapkan wajah '+pose+'…');
     await wait(1800);
     samples.push(Array.from(await scan()));
   }
-  people.push({name,samples});save('people',people);$('name').value='';render();
+  people.push({name,cat,cls,id,samples});save('people',people);$('name').value=$('nid').value='';render();
   say(name+' berhasil didaftarkan.');
 });
 
@@ -122,18 +135,12 @@ async function attend(type){
   if(!people.length)throw new Error('Belum ada wajah terdaftar.');
   say('Memindai… tahan sebentar.');
   const d=await scan();
-  let best={name:null,dist:1};
-  for(const p of people)for(const s of p.samples){
-    const dist=faceapi.euclideanDistance(d,s);
-    if(dist<best.dist)best={name:p.name,dist};
-  }
-  if(best.dist>0.5)throw new Error('Wajah tidak dikenali.');
-  const today=new Date().toDateString();
-  if(logs.some(l=>l.name===best.name&&l.type===type&&new Date(l.time).toDateString()===today))
-    throw new Error(best.name+' sudah absen '+type.toLowerCase()+' hari ini.');
-  logs.push({name:best.name,type,time:Date.now()});save('logs',logs);render();
-  say('Absen '+type.toLowerCase()+' berhasil: '+best.name);
-  speak(best.name+', absen '+type.toLowerCase()+' berhasil');
+  const p=match(d);
+  if(!p)throw new Error('Wajah tidak dikenali.');
+  if(logs.some(l=>sameDay(l,key(p),type)))throw new Error(p.name+' sudah absen '+type.toLowerCase()+' hari ini.');
+  record(p,type);
+  say('Absen '+type.toLowerCase()+' berhasil: '+p.name);
+  speak(p.name+', absen '+type.toLowerCase()+' berhasil');
 }
 $('in').onclick=()=>run(()=>attend('Masuk'));
 $('out').onclick=()=>run(()=>attend('Pulang'));
@@ -141,9 +148,9 @@ $('out').onclick=()=>run(()=>attend('Pulang'));
 let aiOn=false,working=false,seen={};
 function match(d){
   if(!people.length)return null;
-  const model=new faceapi.FaceMatcher(people.map(p=>new faceapi.LabeledFaceDescriptors(p.name,p.samples.map(x=>new Float32Array(x)))),0.5);
+  const model=new faceapi.FaceMatcher(people.map(p=>new faceapi.LabeledFaceDescriptors(key(p),p.samples.map(x=>new Float32Array(x)))),0.5);
   const r=model.findBestMatch(d);
-  return r.label==='unknown'?null:r.label;
+  return people.find(p=>key(p)===r.label)||null;
 }
 const clearBoxes=()=>$('c').getContext('2d').clearRect(0,0,$('c').width,$('c').height);
 function draw(found){
@@ -151,7 +158,7 @@ function draw(found){
   c.width=c.clientWidth;c.height=c.clientHeight;
   const k=Math.max(c.width/v.videoWidth,c.height/v.videoHeight),ox=(c.width-v.videoWidth*k)/2,oy=(c.height-v.videoHeight*k)/2;
   for(const f of found){
-    const b=f.detection.box,name=match(f.descriptor),x=c.width-ox-(b.x+b.width)*k,y=oy+b.y*k;
+    const b=f.detection.box,name=match(f.descriptor)?.name,x=c.width-ox-(b.x+b.width)*k,y=oy+b.y*k;
     g.strokeStyle=g.fillStyle=name?'#3ee6a0':'#ffb020';g.lineWidth=3;
     g.strokeRect(x,y,b.width*k,b.height*k);
     g.font='bold 16px system-ui';g.fillText(name||'Tidak dikenal',x,Math.max(y-6,18));
@@ -165,20 +172,21 @@ async function loop(){
       const found=await faceapi.detectAllFaces($('v'),new faceapi.TinyFaceDetectorOptions({inputSize:320})).withFaceLandmarks().withFaceDescriptors();
       if(!aiOn)break;
       draw(found);
-      const now={},today=new Date().toDateString();
+      const now={};
       for(const f of found){
-        const name=match(f.descriptor);
-        if(!name)continue;
-        now[name]=(seen[name]||0)+1;
-        if(now[name]!==3)continue;
+        const p=match(f.descriptor);
+        if(!p)continue;
+        const k=key(p),name=p.name;
+        now[k]=(seen[k]||0)+1;
+        if(now[k]!==3)continue;
         let type=$('mode').value;
         if(type==='Otomatis'){
-          const masuk=logs.find(l=>l.name===name&&l.type==='Masuk'&&new Date(l.time).toDateString()===today);
+          const masuk=logs.find(l=>sameDay(l,k,'Masuk'));
           if(masuk&&Date.now()-masuk.time<3600000){say(name+' sudah absen masuk.');speak(name+', sudah absen masuk');continue}
           type=masuk?'Pulang':'Masuk';
         }
-        if(logs.some(l=>l.name===name&&l.type===type&&new Date(l.time).toDateString()===today)){say(name+' sudah absen '+type.toLowerCase()+' hari ini.');speak(name+', sudah absen '+type.toLowerCase());continue}
-        logs.push({name,type,time:Date.now()});save('logs',logs);render();
+        if(logs.some(l=>sameDay(l,k,type))){say(name+' sudah absen '+type.toLowerCase()+' hari ini.');speak(name+', sudah absen '+type.toLowerCase());continue}
+        record(p,type);
         say('Absen '+type.toLowerCase()+' berhasil: '+name);
         speak(name+', absen '+type.toLowerCase()+' berhasil');
         navigator.vibrate?.(150);
@@ -193,7 +201,7 @@ function setAI(on){
   aiOn=on;seen={};
   $('ai').textContent=on?'Matikan AI kamera':'Nyalakan AI kamera';
   $('ai').setAttribute('aria-pressed',on);
-  $('in').hidden=$('out').hidden=$('reg').hidden=on;
+  $('in').hidden=$('out').hidden=on;
   if(on){say('AI aktif. Lihat ke kamera.');loop()}else{clearBoxes();say('AI kamera mati.')}
 }
 $('ai').onclick=()=>{
@@ -203,7 +211,7 @@ $('ai').onclick=()=>{
 
 $('csv').onclick=()=>{
   const q=x=>'"'+String(x).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';
-  const rows=[['Nama','Jenis','Waktu'],...logs.map(l=>[l.name,l.type,new Date(l.time).toLocaleString('id-ID')])];
+  const rows=[['Nama','Kategori','Kelas','Nomor induk','Jenis','Waktu'],...logs.map(row)];
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));
   a.download='absensi.csv';a.click();
@@ -216,8 +224,20 @@ $('open').onclick=async()=>{
     await $('v').play();
   }catch(e){return say('Kamera gagal dibuka ('+e.name+'). Izinkan kamera di pengaturan browser dan tutup aplikasi lain yang memakai kamera.')}
   $('open').hidden=true;busy(false);
-  if(people.length)setAI(true);else say('Siap. Daftarkan wajah dulu.');
+  if(tab!=='absen')say('Kamera siap.');else if(people.length)setAI(true);else say('Siap. Daftarkan wajah di tab Daftar.');
 };
+
+let tab='absen';
+$('cat').onchange=()=>$('cls').hidden=$('cat').value!=='Murid';
+document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{
+  tab=b.dataset.t;
+  document.querySelectorAll('[data-t]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  document.querySelectorAll('[data-p]').forEach(x=>x.hidden=x.dataset.p!==tab);
+  document.querySelector('.cam').hidden=$('status').hidden=tab==='riwayat';
+  $('open').hidden=tab==='riwayat'||!!$('v').srcObject;
+  if(tab!=='absen'){if(aiOn)setAI(false)}
+  else if($('v').srcObject&&people.length&&!aiOn)setAI(true);
+});
 
 $('exp').onclick=()=>{
   if(!people.length)return say('Belum ada wajah terdaftar.');

@@ -38,8 +38,8 @@ small{color:var(--mut)}
 </head>
 <body>
 <main>
-  <h1>Absen Wajah <small>v8</small></h1>
-  <nav class="row tabs"><button data-t="absen" aria-pressed="true">Absen</button><button data-t="daftar" aria-pressed="false">Daftar</button><button data-t="riwayat" aria-pressed="false">Riwayat</button></nav>
+  <h1>Absen Wajah <small>v9</small></h1>
+  <nav class="row tabs"><button data-t="absen" aria-pressed="true">Absen</button><button data-t="daftar" aria-pressed="false">Daftar</button><button data-t="riwayat" aria-pressed="false">Riwayat</button><button data-t="izin" aria-pressed="false">Izin</button><button data-t="atur" aria-pressed="false">Atur</button></nav>
   <div class="cam"><video id="v" autoplay muted playsinline></video><canvas id="c"></canvas></div>
   <section id="card" hidden></section>
   <p id="status" role="status">Memuat model wajah…</p>
@@ -64,9 +64,26 @@ small{color:var(--mut)}
     <label>Muat model wajah <input type="file" id="imp" accept=".json"></label>
     <small>Daftarkan hanya orang yang sudah setuju. Data wajah disimpan di perangkat ini saja.</small>
   </section>
+  <section data-p="izin" hidden>
+    <h2>Izin atau sakit</h2>
+    <select id="who" aria-label="Nama"></select>
+    <select id="kind" aria-label="Status"><option value="Sakit">Sakit</option><option value="Izin">Izin (ada keperluan)</option></select>
+    <label>Tanggal <input type="date" id="date"></label>
+    <input id="teacher" placeholder="Nama guru / wali kelas">
+    <input id="note" placeholder="Keterangan izin">
+    <button class="p" id="permit">Simpan izin</button>
+    <p id="msg" role="status"></p>
+  </section>
+  <section data-p="atur" hidden>
+    <h2>Jam absen</h2>
+    <label>Jam datang (lewat dari ini terlambat) <input type="time" id="tin"></label>
+    <label>Jam pulang <input type="time" id="tout"></label>
+    <button class="p" id="saveset">Simpan pengaturan</button>
+    <p id="msg2" role="status"></p>
+  </section>
   <section data-p="riwayat" hidden>
     <h2>Riwayat absen</h2>
-    <div class="scroll"><table><thead><tr><th>Nama</th><th>Kategori</th><th>Kelas</th><th>No. induk</th><th>Jenis</th><th>Waktu</th></tr></thead><tbody id="log"></tbody></table></div>
+    <div class="scroll"><table><thead><tr><th>Nama</th><th>Kategori</th><th>Kelas</th><th>No. induk</th><th>Jenis</th><th>Status</th><th>Keterangan</th><th>Waktu</th></tr></thead><tbody id="log"></tbody></table></div>
     <div class="row"><button id="csv">Unduh CSV</button></div>
   </section>
 </main>
@@ -84,13 +101,18 @@ function speak(t){
 addEventListener('click',()=>speak(' '),{once:true});
 const key=p=>p.id||p.name;
 const sameDay=(l,k,type)=>(l.key||l.name)===k&&l.type===type&&new Date(l.time).toDateString()===new Date().toDateString();
-const row=l=>[l.name,l.cat||'',l.cls||'',l.id||'',l.type,new Date(l.time).toLocaleString('id-ID')];
-const record=(p,type)=>{logs.push({key:key(p),name:p.name,cat:p.cat,cls:p.cls,id:p.id,type,time:Date.now()});save('logs',logs);render();
-  $('card').replaceChildren(...['✔ Terverifikasi: '+type,p.name,[p.cat,p.cls,p.id].filter(Boolean).join(', '),new Date().toLocaleTimeString('id-ID')].map(t=>{const d=document.createElement('div');d.textContent=t;return d}));
+const row=l=>[l.name,l.cat||'',l.cls||'',l.id||'',l.type,l.status||'',l.note||'',new Date(l.time)[l.type==='Sakit'||l.type==='Izin'?'toLocaleDateString':'toLocaleString']('id-ID')];
+let jam={masuk:'07:00',pulang:'14:00'};
+try{jam={...jam,...JSON.parse(localStorage.getItem('jam'))}}catch{}
+const hm=()=>new Date().toTimeString().slice(0,5);
+const statusOf=type=>type==='Masuk'?(hm()>jam.masuk?'Terlambat':'Tepat waktu'):(hm()<jam.pulang?'Pulang cepat':'Sesuai jam');
+const record=(p,type)=>{logs.push({key:key(p),name:p.name,cat:p.cat,cls:p.cls,id:p.id,type,status:statusOf(type),time:Date.now()});save('logs',logs);render();
+  $('card').replaceChildren(...['✔ Terverifikasi: '+type+' ('+statusOf(type)+')',p.name,[p.cat,p.cls,p.id].filter(Boolean).join(', '),new Date().toLocaleTimeString('id-ID')].map(t=>{const d=document.createElement('div');d.textContent=t;return d}));
   $('card').hidden=false;clearTimeout(record.t);record.t=setTimeout(()=>$('card').hidden=true,5000)};
 const busy=b=>document.querySelectorAll('.act').forEach(e=>e.disabled=b);
 
 function render(){
+  $('who').replaceChildren(...people.map(p=>new Option([p.name,p.cls,p.id].filter(Boolean).join(', '),key(p))));
   $('people').replaceChildren(...people.map((p,i)=>{
     const b=document.createElement('button');
     const label=[p.name,p.cat,p.cls,p.id].filter(Boolean).join(', ');
@@ -198,7 +220,7 @@ async function loop(){
         let type=$('mode').value;
         if(type==='Otomatis'){
           const masuk=logs.find(l=>sameDay(l,k,'Masuk'));
-          if(masuk&&Date.now()-masuk.time<3600000){say(name+' sudah absen masuk.');speak(name+', sudah absen masuk');continue}
+          if(masuk&&hm()<jam.pulang){say(name+' sudah absen masuk.');speak(name+', sudah absen masuk');continue}
           type=masuk?'Pulang':'Masuk';
         }
         if(logs.some(l=>sameDay(l,k,type))){say(name+' sudah absen '+type.toLowerCase()+' hari ini.');speak(name+', sudah absen '+type.toLowerCase());continue}
@@ -224,9 +246,25 @@ $('ai').onclick=()=>{
   setAI(!aiOn);
 };
 
+$('tin').value=jam.masuk;$('tout').value=jam.pulang;
+$('saveset').onclick=()=>{
+  const masuk=$('tin').value,pulang=$('tout').value;
+  if(!masuk||!pulang||masuk>=pulang)return $('msg2').textContent='Jam pulang harus sesudah jam datang.';
+  jam={masuk,pulang};save('jam',jam);$('msg2').textContent='Pengaturan disimpan.';
+};
+$('date').value=new Date().toLocaleDateString('en-CA');
+$('permit').onclick=()=>{
+  const p=people.find(x=>key(x)===$('who').value),date=$('date').value,teacher=$('teacher').value.trim(),note=$('note').value.trim();
+  if(!p||!date||!teacher||!note)return $('msg').textContent='Lengkapi nama, tanggal, guru, dan keterangan.';
+  const time=new Date(date+'T12:00').getTime(),type=$('kind').value;
+  if(logs.some(l=>(l.key||l.name)===key(p)&&(l.type==='Sakit'||l.type==='Izin')&&new Date(l.time).toDateString()===new Date(time).toDateString()))return $('msg').textContent='Izin untuk tanggal itu sudah ada.';
+  logs.push({key:key(p),name:p.name,cat:p.cat,cls:p.cls,id:p.id,type,status:'Disetujui',note:note+' (oleh '+teacher+')',time});
+  save('logs',logs);render();$('note').value='';$('msg').textContent='Izin '+p.name+' disimpan.';
+};
+
 $('csv').onclick=()=>{
   const q=x=>'"'+String(x).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';
-  const rows=[['Nama','Kategori','Kelas','Nomor induk','Jenis','Waktu'],...logs.map(row)];
+  const rows=[['Nama','Kategori','Kelas','Nomor induk','Jenis','Status','Keterangan','Waktu'],...logs.map(row)];
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));
   a.download='absensi.csv';a.click();
@@ -249,8 +287,9 @@ document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{
   $('card').hidden=true;
   document.querySelectorAll('[data-t]').forEach(x=>x.setAttribute('aria-pressed',x===b));
   document.querySelectorAll('[data-p]').forEach(x=>x.hidden=x.dataset.p!==tab);
-  document.querySelector('.cam').hidden=$('status').hidden=tab==='riwayat';
-  $('open').hidden=tab==='riwayat'||!!$('v').srcObject;
+  const cam=tab==='absen'||tab==='daftar';
+  document.querySelector('.cam').hidden=$('status').hidden=!cam;
+  $('open').hidden=!cam||!!$('v').srcObject;
   if(tab!=='absen'){if(aiOn)setAI(false)}
   else if($('v').srcObject&&!aiOn)setAI(true);
 });
